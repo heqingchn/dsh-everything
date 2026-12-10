@@ -29,9 +29,11 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
-import { formatBytes, type SdkFailure, type SdkQuery, type SdkResult, type SdkRow } from './protocol.js'
+import { SORTS, formatBytes, type SdkFailure, type SdkQuery, type SdkResult, type SdkRow } from './protocol.js'
 import { pathTerm } from './query.js'
 import { MAX_LIMIT, clampLimit, DEFAULT_LIMIT, failureToError } from './tool.js'
+
+export { SORTS }
 
 /** Tool name, as the model sees it. */
 export const SEARCH_TOOL_NAME = 'everything_search'
@@ -46,22 +48,7 @@ export const SEARCH_TOOL_NAME = 'everything_search'
  */
 export const EVERYTHING_SYNTAX_PROMPT = `Use \`everything_search\` for Everything query syntax and metadata filters. For date, size, or extension searches, use \`dm:\`, \`size:\`, or \`ext:\` instead of shell tree walks. Prefer indexed filters to \`regex:\` (scans the whole index and may take seconds). If \`find_files\` reports more matches, increase \`limit\` or narrow the query; don't assume results are complete.
 
-For newest modified first, use \`sort:"date-modified"\` with \`descending:true\`; \`recent\` sorts by filesystem recently-changed time, not modification time.`
-
-/**
- * Everything sort constants (ascending; descending is the next value).
- *
- * Duplicated from the worker protocol rather than imported, because the worker is
- * a CommonJS script outside this module graph.
- */
-export const SORTS = {
-  name: 1,
-  path: 3,
-  size: 5,
-  'date-created': 11,
-  'date-modified': 13,
-  recent: 21,
-} as const
+For newest modified first, use \`sort:"date-modified"\` with \`descending:true\` (both tools); \`recent\` sorts by filesystem recently-changed time, not modification time.`
 
 /** One row of the tool's result. */
 export interface SearchEntry {

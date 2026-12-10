@@ -96,10 +96,11 @@ describe('clampLimit', () => {
 })
 
 describe('renderFindFiles', () => {
-  it('names the scope of an empty answer', () => {
-    assert.equal(renderFindFiles({ results: [], count: 0, truncated: false, scope: 'C:\\work' }),
-      'No matches under C:\\work.')
-    assert.equal(renderFindFiles({ results: [], count: 0, truncated: false }), 'No matches.')
+  it('names the scope of an empty answer and suggests a next step', () => {
+    const scoped = renderFindFiles({ results: [], count: 0, truncated: false, scope: 'C:\\work' })
+    assert.match(scoped, /^No matches under C:\\work\./)
+    assert.match(scoped, /everything_search/, 'an empty answer must point at an alternative')
+    assert.match(renderFindFiles({ results: [], count: 0, truncated: false }), /^No matches\./)
   })
 
   it('renders one absolute path per line', () => {
@@ -114,18 +115,20 @@ describe('renderFindFiles', () => {
     })
     assert.match(text, /^2 match\(es\) under C:\\work:/)
     assert.ok(text.includes('C:\\work\\a.ts'))
-    assert.ok(text.includes('C:\\work\\src\\'), `folder lost its trailing mark: ${text}`)
+    assert.ok(text.includes('[dir] C:\\work\\src'), `folder not marked as a directory: ${text}`)
   })
 
-  it('does not double the separator Everything already wrote', () => {
-    // Everything reports a folder with a trailing backslash; appending another
-    // renders `\dir\\`, which reads as a literal two-separator path.
+  it('marks a folder with [dir] and drops the separator Everything already wrote', () => {
+    // Everything reports a folder with a trailing backslash. Keeping it next to a
+    // `[dir]` mark reads as `[dir] \dir\`, and a reader scanning adjacent lines
+    // mistakes a folder for a file of the same name - the case the mark prevents.
     const text = renderFindFiles({
       results: [{ path: 'C:\\work\\src\\', name: 'src', directory: true }],
       count: 1,
       truncated: false,
     })
-    assert.ok(text.endsWith('src\\'), `unexpected tail: ${JSON.stringify(text)}`)
+    assert.ok(text.includes('[dir] C:\\work\\src'), `missing [dir] mark: ${JSON.stringify(text)}`)
+    assert.ok(!/src\\$/.test(text), `trailing separator kept: ${JSON.stringify(text)}`)
     assert.ok(!text.includes('src\\\\'), `separator was doubled: ${JSON.stringify(text)}`)
   })
 
@@ -235,7 +238,7 @@ describe('the tool definition', () => {
   it('declares the parameters a model needs to page and to narrow', async () => {
     const tool = await buildFindFilesTool(fakeHost(rows))
     const parameters = tool.parameters ?? {}
-    for (const name of ['query', 'path', 'foldersOnly', 'filesOnly', 'limit']) {
+    for (const name of ['query', 'path', 'foldersOnly', 'filesOnly', 'limit', 'sort', 'descending']) {
       assert.ok(parameters[name], `missing parameter ${name}`)
     }
   })
@@ -246,9 +249,25 @@ describe('the tool definition', () => {
     await tool.execute({ query: 'alpha', limit: 5 }, { signal: AbortSignal.timeout(1000) })
     const request = host.calls[0]
     assert.equal(request.max, 5)
+    assert.equal(request.sort, 1, 'the default sort is by name')
     assert.ok(request.query.includes('*alpha*'), `no term in ${request.query}`)
     assert.ok(request.query.includes('!path:*\\Library\\*'), `no folder exclusion in ${request.query}`)
     assert.ok(request.query.includes('!*.meta'), `no pattern exclusion in ${request.query}`)
+  })
+
+  it('asks for the requested sort and direction', async () => {
+    const host = fakeHost(rows)
+    const tool = await buildFindFilesTool(host)
+    await tool.execute({ query: 'a', sort: 'date-modified', descending: true }, { signal: AbortSignal.timeout(1000) })
+    // Everything's date-modified ascending is 13; descending is the next value.
+    assert.equal(host.calls[0].sort, 14)
+  })
+
+  it('falls back to name order for an unknown sort value', async () => {
+    const host = fakeHost(rows)
+    const tool = await buildFindFilesTool(host)
+    await tool.execute({ query: 'a', sort: 'bogus' }, { signal: AbortSignal.timeout(1000) })
+    assert.equal(host.calls[0].sort, 1)
   })
 
   it('confines the search when a path is given', async () => {

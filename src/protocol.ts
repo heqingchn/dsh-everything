@@ -219,3 +219,19 @@ export function formatBytes(bytes: number): string {
   }
   return `${value >= 10 ? String(Math.round(value)) : value.toFixed(1)} ${units[unit]}`
 }
+
+/**
+ * Everything sort constants (ascending; descending is the next value).
+ *
+ * Shared by both tools so `sort` means the same thing whichever one the model
+ * picks, and kept beside the request types because it is part of the query the
+ * worker receives.
+ */
+export const SORTS = {
+  name: 1,
+  path: 3,
+  size: 5,
+  'date-created': 11,
+  'date-modified': 13,
+  recent: 21,
+} as const

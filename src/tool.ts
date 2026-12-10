@@ -33,7 +33,7 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
-import { failureMessage, type SdkFailure, type SdkQuery, type SdkResult, type SdkRow } from './protocol.js'
+import { SORTS, failureMessage, type SdkFailure, type SdkQuery, type SdkResult, type SdkRow } from './protocol.js'
 import { contiguousTerm, pathTerm } from './query.js'
 
 /** Tool name, as the model sees it. */
@@ -123,14 +123,17 @@ export function clampLimit(value: unknown): number {
  */
 export function renderFindFiles(value: FindFilesResult): string {
   if (value.results.length === 0) {
-    return value.scope === undefined ? 'No matches.' : `No matches under ${value.scope}.`
+    const scope = value.scope === undefined ? '' : ` under ${value.scope}`
+    return `No matches${scope}. The folder may not be indexed, or the name differs — try a shorter fragment, or \`everything_search\` with \`ext:\`/\`file:\` filters.`
   }
   const lines = value.results.map((entry) => {
-    // Everything already reports a folder with a trailing separator; adding
-    // another would render `\dir\\`. One trailing mark is what distinguishes a
-    // folder from a file of the same name, so it is kept either way.
     if (!entry.directory) return entry.path
-    return entry.path.endsWith('\\') ? entry.path : `${entry.path}\\`
+    // A folder is marked `[dir]` rather than by a trailing separator: Everything
+    // reports the separator, but on adjacent lines it reads as part of the path,
+    // and a folder named `x` next to a file named `x` is exactly the case a reader
+    // mistakes. `everything_search` marks folders the same way, so one rule reads
+    // both outputs.
+    return `[dir] ${entry.path.replace(/\\+$/, '')}`
   })
   const head = `${String(value.count)} match(es)${value.scope === undefined ? '' : ` under ${value.scope}`}:`
   const tail = value.truncated
@@ -200,10 +203,13 @@ export interface FindFilesHost {
  * @returns a registry-ready tool definition.
  */
 export function buildFindFilesTool(host: FindFilesHost) {
+  const sortNames = Object.keys(SORTS)
   return defineTool({
     name: TOOL_NAME,
     description:
-      "Search names via Everything's live machine-wide index; return absolute paths. Never searches contents (`grep` does).",
+      "Search names via Everything's live machine-wide index; return absolute paths. Never searches contents (`grep` does). "
+      + 'Use it instead of a recursive shell listing (Get-ChildItem -Recurse, find, dir /s) when you know the name; '
+      + 'it covers every drive and ignores .gitignore/workspace rules, unlike `glob`.',
     parameters: {
       query: {
         type: 'string',
@@ -226,6 +232,15 @@ export function buildFindFilesTool(host: FindFilesHost) {
       limit: {
         type: 'integer',
         description: `Maximum results (default ${String(DEFAULT_LIMIT)}, max ${String(MAX_LIMIT)}).`,
+      },
+      sort: {
+        type: 'string',
+        enum: sortNames,
+        description: 'Sort order; defaults to name.',
+      },
+      descending: {
+        type: 'boolean',
+        description: 'Reverse the sort order.',
       },
     },
     output: {
@@ -285,6 +300,8 @@ export function buildFindFilesTool(host: FindFilesHost) {
       if (exec.signal.aborted) throw new Error('find_files was cancelled.')
 
       const limit = clampLimit(args.limit)
+      const sortName = typeof args.sort === 'string' && Object.hasOwn(SORTS, args.sort) ? args.sort : 'name'
+      const sort = SORTS[sortName as keyof typeof SORTS] + (args.descending === true ? 1 : 0)
       const terms: string[] = []
       // `folder:`/`file:` alone mean "only folders"/"only files"; Everything
       // applies them to the result set, outside the name term.
@@ -294,7 +311,7 @@ export function buildFindFilesTool(host: FindFilesHost) {
       terms.push(...host.exclusions())
       terms.push(toolTerm(queryText))
 
-      const rows = await host.query({ query: terms.join(' '), max: limit })
+      const rows = await host.query({ query: terms.join(' '), max: limit, sort })
       if (!rows.ok) throw failureToError(rows)
 
       const entries = toEntries(rows.results, scope).slice(0, limit)
